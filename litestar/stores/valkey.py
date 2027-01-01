@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 
 __all__ = ("ValkeyStore",)
+
+_GLOB_ESCAPE_RE = re.compile(r"([\\*?\[\]])")
 
 
 class ValkeyStore(NamespacedStore):
@@ -68,11 +71,18 @@ class ValkeyStore(NamespacedStore):
         self._delete_all_script = self._valkey.register_script(
             b"""
         local cursor = 0
+        local ns = ARGV[2]
+        local ns_colon = ns .. ':'
+        local ns_underscore = ns .. '_'
+        local prefix_len = #ns + 1
 
         repeat
             local result = server.call('SCAN', cursor, 'MATCH', ARGV[1])
-            for _,key in ipairs(result[2]) do
-                server.call('UNLINK', key)
+            for _, key in ipairs(result[2]) do
+                local prefix = string.sub(key, 1, prefix_len)
+                if prefix == ns_colon or (prefix == ns_underscore and string.find(key, ':', prefix_len + 1, true) ~= nil) then
+                    server.call('UNLINK', key)
+                end
             end
             cursor = tonumber(result[1])
         until cursor == 0
@@ -198,7 +208,8 @@ class ValkeyStore(NamespacedStore):
         if not self.namespace:
             raise ImproperlyConfiguredException("Cannot perform delete operation: No namespace configured")
 
-        await self._delete_all_script(keys=[], args=[f"{self.namespace}*:*"])
+        escaped_namespace = _GLOB_ESCAPE_RE.sub(r"\\\1", self.namespace)
+        await self._delete_all_script(keys=[], args=[f"{escaped_namespace}[:_]*", self.namespace])
 
     async def exists(self, key: str) -> bool:
         """Check if a given ``key`` exists."""

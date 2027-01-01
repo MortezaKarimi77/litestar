@@ -349,6 +349,136 @@ async def test_valkey_delete_all(valkey_store: ValkeyStore) -> None:
 
 
 @pytest.mark.xdist_group("redis")
+async def test_redis_delete_all_does_not_delete_sibling_namespaces(redis_client: Redis) -> None:
+    cache_store = RedisStore(redis=redis_client, namespace="cache")
+    child_store = cache_store.with_namespace("sub")
+    deep_child_store = child_store.with_namespace("leaf")
+    sibling_store = RedisStore(redis=redis_client, namespace="cached")
+    sibling_child_store = sibling_store.with_namespace("sub")
+    sibling_num_store = RedisStore(redis=redis_client, namespace="cache2")
+
+    await cache_store.set("k", b"cache")
+    await cache_store.set("", b"empty")
+    await child_store.set("k", b"child")
+    await deep_child_store.set("k", b"deep_child")
+    await sibling_store.set("k", b"sibling")
+    await sibling_child_store.set("k", b"sibling_child")
+    await sibling_num_store.set("k", b"sibling_num")
+    await redis_client.set("cache_raw_key", b"raw")
+    await redis_client.set("cache_", b"raw_exact_prefix")
+
+    await cache_store.delete_all()
+
+    assert await cache_store.get("k") is None
+    assert await cache_store.get("") is None
+    assert await child_store.get("k") is None
+    assert await deep_child_store.get("k") is None
+    assert await sibling_store.get("k") == b"sibling"
+    assert await sibling_child_store.get("k") == b"sibling_child"
+    assert await sibling_num_store.get("k") == b"sibling_num"
+    assert await redis_client.get("cache_raw_key") == b"raw"
+    assert await redis_client.get("cache_") == b"raw_exact_prefix"
+
+
+@pytest.mark.xdist_group("valkey")
+async def test_valkey_delete_all_does_not_delete_sibling_namespaces(valkey_client: Valkey) -> None:
+    cache_store = ValkeyStore(valkey=valkey_client, namespace="cache")
+    child_store = cache_store.with_namespace("sub")
+    deep_child_store = child_store.with_namespace("leaf")
+    sibling_store = ValkeyStore(valkey=valkey_client, namespace="cached")
+    sibling_child_store = sibling_store.with_namespace("sub")
+    sibling_num_store = ValkeyStore(valkey=valkey_client, namespace="cache2")
+
+    await cache_store.set("k", b"cache")
+    await cache_store.set("", b"empty")
+    await child_store.set("k", b"child")
+    await deep_child_store.set("k", b"deep_child")
+    await sibling_store.set("k", b"sibling")
+    await sibling_child_store.set("k", b"sibling_child")
+    await sibling_num_store.set("k", b"sibling_num")
+    await valkey_client.set("cache_raw_key", b"raw")
+    await valkey_client.set("cache_", b"raw_exact_prefix")
+
+    await cache_store.delete_all()
+
+    assert await cache_store.get("k") is None
+    assert await cache_store.get("") is None
+    assert await child_store.get("k") is None
+    assert await deep_child_store.get("k") is None
+    assert await sibling_store.get("k") == b"sibling"
+    assert await sibling_child_store.get("k") == b"sibling_child"
+    assert await sibling_num_store.get("k") == b"sibling_num"
+    assert await valkey_client.get("cache_raw_key") == b"raw"
+    assert await valkey_client.get("cache_") == b"raw_exact_prefix"
+
+
+@pytest.mark.xdist_group("redis")
+@pytest.mark.parametrize(
+    ("target_namespace", "other_namespace"),
+    [
+        ("app[1]", "app1"),
+        ("app*1", "appX1"),
+        ("app?1", "appA1"),
+        ("app\\", "app"),
+        ("app:v1", "app:v10"),
+        ("café", "caféd"),
+    ],
+)
+async def test_redis_delete_all_special_namespace_characters(
+    redis_client: Redis, target_namespace: str, other_namespace: str
+) -> None:
+    target_store = RedisStore(redis=redis_client, namespace=target_namespace)
+    child_store = target_store.with_namespace("sub")
+    other_store = RedisStore(redis=redis_client, namespace=other_namespace)
+    raw_key = f"{target_namespace}_raw"
+
+    await target_store.set("k", b"target")
+    await child_store.set("k", b"child")
+    await other_store.set("k", b"other")
+    await redis_client.set(raw_key, b"raw")
+
+    await target_store.delete_all()
+
+    assert await target_store.get("k") is None
+    assert await child_store.get("k") is None
+    assert await other_store.get("k") == b"other"
+    assert await redis_client.get(raw_key) == b"raw"
+
+
+@pytest.mark.xdist_group("valkey")
+@pytest.mark.parametrize(
+    ("target_namespace", "other_namespace"),
+    [
+        ("app[1]", "app1"),
+        ("app*1", "appX1"),
+        ("app?1", "appA1"),
+        ("app\\", "app"),
+        ("app:v1", "app:v10"),
+        ("café", "caféd"),
+    ],
+)
+async def test_valkey_delete_all_special_namespace_characters(
+    valkey_client: Valkey, target_namespace: str, other_namespace: str
+) -> None:
+    target_store = ValkeyStore(valkey=valkey_client, namespace=target_namespace)
+    child_store = target_store.with_namespace("sub")
+    other_store = ValkeyStore(valkey=valkey_client, namespace=other_namespace)
+    raw_key = f"{target_namespace}_raw"
+
+    await target_store.set("k", b"target")
+    await child_store.set("k", b"child")
+    await other_store.set("k", b"other")
+    await valkey_client.set(raw_key, b"raw")
+
+    await target_store.delete_all()
+
+    assert await target_store.get("k") is None
+    assert await child_store.get("k") is None
+    assert await other_store.get("k") == b"other"
+    assert await valkey_client.get(raw_key) == b"raw"
+
+
+@pytest.mark.xdist_group("redis")
 async def test_redis_delete_all_no_namespace_raises(redis_client: Redis) -> None:
     redis_store = RedisStore(redis=redis_client, namespace=None)
 
@@ -515,6 +645,21 @@ async def test_namespaced_store_delete_all_propagates_down(namespaced_store: Nam
 
     assert await foo_namespace.get("foo") is None
     assert await namespaced_store.get("bar") is None
+
+
+async def test_namespaced_store_delete_all_does_not_delete_sibling_namespaces(
+    namespaced_store: NamespacedStore,
+) -> None:
+    cache_namespace = namespaced_store.with_namespace("cache")
+    sibling_namespace = namespaced_store.with_namespace("cached")
+
+    await cache_namespace.set("key", b"cache-value")
+    await sibling_namespace.set("key", b"sibling-value")
+
+    await cache_namespace.delete_all()
+
+    assert await cache_namespace.get("key") is None
+    assert await sibling_namespace.get("key") == b"sibling-value"
 
 
 @pytest.mark.parametrize("store_fixture", ["memory_store", "file_store"])
