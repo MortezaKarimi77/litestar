@@ -6,6 +6,7 @@ import pytest
 from time_machine import travel
 
 from litestar import Litestar, Request, get
+from litestar.exceptions import ImproperlyConfiguredException
 from litestar.handlers import ASGIRouteHandler
 from litestar.middleware.rate_limit import (
     DURATION_VALUES,
@@ -418,3 +419,31 @@ def test_config_middleware_property_deprecated() -> None:
 
     assert isinstance(middleware, RateLimitMiddleware)
     assert middleware.store == "some_store"
+
+
+@pytest.mark.parametrize("invalid_unit", ["minutes", "week", "", "SECOND"])
+def test_rate_limit_invalid_unit_raises(invalid_unit: Any) -> None:
+    with pytest.raises(ImproperlyConfiguredException, match="rate_limit unit must be one of"):
+        RateLimitMiddleware(rate_limit=(invalid_unit, 5))
+
+    with pytest.raises(ImproperlyConfiguredException, match="rate_limit unit must be one of"):
+        RateLimitConfig(rate_limit=(invalid_unit, 5))
+
+
+@pytest.mark.parametrize("invalid_max_requests", [0, -1, -100, False, True])
+def test_rate_limit_invalid_max_requests_raises(invalid_max_requests: int) -> None:
+    with pytest.raises(ImproperlyConfiguredException, match="rate_limit max_requests must be greater than 0"):
+        RateLimitMiddleware(rate_limit=("minute", invalid_max_requests))
+
+    with pytest.raises(ImproperlyConfiguredException, match="rate_limit max_requests must be greater than 0"):
+        RateLimitConfig(rate_limit=("minute", invalid_max_requests))
+
+
+@pytest.mark.parametrize("unit", ["second", "minute", "hour", "day"])
+def test_rate_limit_accepts_valid_minimum_configuration(unit: DurationUnit) -> None:
+    middleware = RateLimitMiddleware(rate_limit=(unit, 1))
+    config = RateLimitConfig(rate_limit=(unit, 1))
+
+    assert middleware.unit == unit
+    assert middleware.max_requests == 1
+    assert config.rate_limit == (unit, 1)

@@ -8,7 +8,7 @@ import anyio
 
 from litestar.datastructures import MutableScopeHeaders
 from litestar.enums import ScopeType
-from litestar.exceptions import TooManyRequestsException
+from litestar.exceptions import ImproperlyConfiguredException, TooManyRequestsException
 from litestar.middleware._utils import build_exclude_bypass
 from litestar.middleware.base import ASGIMiddleware
 from litestar.serialization import decode_json, encode_json
@@ -35,6 +35,16 @@ if TYPE_CHECKING:
 DurationUnit = Literal["second", "minute", "hour", "day"]
 
 DURATION_VALUES: dict[DurationUnit, int] = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
+
+
+def _validate_rate_limit(rate_limit: tuple[DurationUnit, int]) -> tuple[DurationUnit, int]:
+    unit, max_requests = rate_limit
+    if unit not in DURATION_VALUES:
+        valid_units = ", ".join(repr(u) for u in DURATION_VALUES)
+        raise ImproperlyConfiguredException(f"rate_limit unit must be one of {valid_units}, got {unit!r}")
+    if isinstance(max_requests, bool) or max_requests <= 0:
+        raise ImproperlyConfiguredException("rate_limit max_requests must be greater than 0")
+    return unit, max_requests
 
 
 @dataclass
@@ -102,9 +112,14 @@ class RateLimitMiddleware(ASGIMiddleware):
                 against the handler path at startup. See
                 :attr:`~litestar.middleware.ASGIMiddleware.exclude_path_pattern`.
             exclude_opt_key: An identifier to use on routes to disable rate limiting for a particular route.
+
+        Raises:
+            ImproperlyConfiguredException: If ``rate_limit`` has an invalid duration unit or a non-positive
+                request limit.
         """
-        self.unit: DurationUnit = rate_limit[0]
-        self.max_requests: int = rate_limit[1]
+        self.unit: DurationUnit
+        self.max_requests: int
+        self.unit, self.max_requests = _validate_rate_limit(rate_limit)
         self.store = store
         self.get_identifier_for_request = identifier_for_request
         self.check_throttle_handler = cast(
@@ -314,6 +329,7 @@ class RateLimitConfig:
     """Name of the :class:`Store <.stores.base.Store>` to use"""
 
     def __post_init__(self) -> None:
+        _validate_rate_limit(self.rate_limit)
         if self.check_throttle_handler:
             self.check_throttle_handler = ensure_async_callable(self.check_throttle_handler)  # type: ignore[arg-type]
 
